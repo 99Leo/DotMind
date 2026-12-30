@@ -2,8 +2,10 @@
 
 DotMind 是一款面向 Windows 的桌面思维导图编辑器。你可以在导图和大纲之间切换，把照片、录音和视频放进主题。项目自动保存在本机，无需注册账号，离线也能编辑。
 
+**[下载 DotMind.exe（Windows x64，13.2 MiB）](https://github.com/99Leo/DotMind/releases/download/v0.1.0-beta.1/DotMind.exe)** · [v0.1.0-beta.1 发布说明与校验值](https://github.com/99Leo/DotMind/releases/tag/v0.1.0-beta.1)
+
 > [!IMPORTANT]
-> **当前版本为测试版（Beta）。** 使用前请备份重要项目，升级前请关闭应用并复制完整的 `draft/` 文件夹。
+> **当前版本为测试版（Beta）。** 程序尚未进行数字签名。升级前请关闭应用，备份完整的 `draft/` 文件夹。
 
 [快速开始](#快速开始) · [示例导图](examples/photo-walk.json) · [使用指南](docs/guide.md) · [开发文档](docs/development.md)
 
@@ -23,9 +25,11 @@ DotMind 是一款面向 Windows 的桌面思维导图编辑器。你可以在导
 
 ### 获取并启动
 
-本仓库提供源码。已有 `DotMind.exe` 时，将它放入可写入的文件夹，双击即可打开。运行桌面应用无需单独安装 Python 或 Node.js。
+从[发布页面](https://github.com/99Leo/DotMind/releases/tag/v0.1.0-beta.1)下载 `DotMind.exe`，放入可写入的文件夹，双击即可打开。首次启动会自动解压运行组件，无需单独安装 Python 或 Node.js。
 
-从源码构建时，在 Windows PowerShell 中执行以下命令。首次构建需要联网，脚本会自动准备依赖。
+### 从源码构建（可选）
+
+在 Windows PowerShell 中执行以下命令。首次构建需要联网，脚本会自动准备依赖。
 
 ```powershell
 git clone https://github.com/99Leo/DotMind.git
