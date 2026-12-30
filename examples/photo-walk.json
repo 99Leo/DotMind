@@ -1,0 +1,49 @@
+{
+  "format": "dotmind",
+  "version": 1,
+  "title": "周末城市摄影",
+  "layout": "mindmap",
+  "theme": "iris",
+  "root": {
+    "id": "walk",
+    "content": "周末城市摄影",
+    "children": [
+      {
+        "id": "route",
+        "content": "沿河路线",
+        "children": [
+          { "id": "market", "content": "清晨 · 街角早市", "children": [] },
+          { "id": "bridge", "content": "午后 · 石桥倒影", "children": [] },
+          { "id": "pier", "content": "日落 · 轮渡码头", "children": [] }
+        ]
+      },
+      {
+        "id": "kit",
+        "content": "出发准备",
+        "children": [
+          { "id": "weather", "content": "查看日落时间与天气", "children": [] },
+          { "id": "power", "content": "检查电量和存储空间", "children": [] },
+          { "id": "pack", "content": "带上定焦镜头和雨罩", "children": [] }
+        ]
+      },
+      {
+        "id": "theme",
+        "content": "拍摄主题",
+        "children": [
+          { "id": "color", "content": "寻找街巷里的红色", "children": [] },
+          { "id": "shadow", "content": "记录光影的变化", "children": [] },
+          { "id": "sound", "content": "录一段河岸环境声", "children": [] }
+        ]
+      },
+      {
+        "id": "edit",
+        "content": "回家整理",
+        "children": [
+          { "id": "backup", "content": "按地点备份原片", "children": [] },
+          { "id": "pick", "content": "选出九张照片", "children": [] },
+          { "id": "share", "content": "配上声音和拍摄笔记", "children": [] }
+        ]
+      }
+    ]
+  }
+}

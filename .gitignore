@@ -1,0 +1,47 @@
+# Local projects, media, settings, model weights and exported backups
+/draft/
+/data/
+/models/
+/.workspace.json
+/*workspace-backup*.json
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Windows builds and local release staging
+/*.exe
+/*.zip
+/publish/
+/tools-local/
+/tests/.*-test-*/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-project/
+/backend/.venv-project-backup-*/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Frontend
+node_modules/
+/frontend/dist/
+*.tsbuildinfo
+
+# Editors, OS files and logs
+.DS_Store
+Thumbs.db
+Desktop.ini
+.fleet/
+.idea/
+.vscode/
+logs/
+*.log
