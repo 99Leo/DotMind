@@ -101,6 +101,38 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn('layout', json.loads(self.index.read_bytes()))
         self.assertNotIn('theme', json.loads(self.index.read_bytes()))
 
+    def test_template_and_roles_survive_save_reopen_and_cross_project_copy(self):
+        for template, roles in [
+            ('ideas', ('pool', 'shortlist')),
+            ('plan', ('todo', 'doing', 'done')),
+            ('notes', ('chapter', 'quote', 'reflection')),
+        ]:
+            children = [dict(id=role, content='已改名', children=[], role=role) for role in roles]
+            self.workspace['maps'].append({
+                'id': template, 'title': template, 'template': template, 'updatedAt': 1,
+                'root': {'id': 'root', 'content': '主题', 'children': children},
+            })
+        copied = copy.deepcopy(self.workspace['maps'][-1]['root']['children'][-1])
+        self.workspace['maps'][0]['root']['children'][0]['children'].append(copied)
+        saved = self.put(self.workspace, 'missing')
+        self.assertEqual(saved.status_code, 200)
+        for project in self.workspace['maps']:
+            path = self.draft / project['title'] / 'project.json'
+            self.assertEqual(json.loads(path.read_bytes()), project)
+        self.assertEqual(self.client.get('/api/workspace').json['workspace'], self.workspace)
+
+    def test_invalid_template_or_nested_role_cannot_replace_a_saved_project(self):
+        saved = self.put(self.workspace, 'missing')
+        for key in ('template', 'role'):
+            for value in ('blank', 'unknown', '', None, True, 1, [], {}):
+                with self.subTest(field=key, value=value):
+                    updated = copy.deepcopy(self.workspace)
+                    project = updated['maps'][0]
+                    target = project if key == 'template' else project['root']['children'][0]
+                    target[key] = value
+                    self.assertEqual(self.put(updated, saved.json['revision']).status_code, 400)
+        self.assertEqual(self.client.get('/api/workspace').json['workspace'], self.workspace)
+
     def test_invalid_style_and_unknown_or_missing_fields_are_rejected(self):
         for key in ('theme', 'layout'):
             for value in ('unknown', '', None, True, [], {}):

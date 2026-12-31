@@ -26,7 +26,8 @@ LOG = logging.getLogger(__name__)
 WORKER = Path(__file__).with_name("local_model_worker.py")
 TRANSFORMERS_VERSION = "5.6.2"
 HUB_VERSION = "1.12.1"
-RUNTIME_VERSION = f"torch-2.7.1-transformers-{TRANSFORMERS_VERSION}-hub-{HUB_VERSION}"
+INFERENCE_VERSION = f"torch-2.7.1-transformers-{TRANSFORMERS_VERSION}-hub-{HUB_VERSION}"
+RUNTIME_VERSION = f"{INFERENCE_VERSION}-socks"
 TRACKING_FILES = {".spark-mind-model.json", ".spark-mind-progress.json", ".spark-mind-progress.json.tmp"}
 
 
@@ -362,11 +363,14 @@ class LocalModelManager:
             raise LocalModelError("无法安全保留旧的模型运行环境，请检查 models 目录。")
         source.rename(target)
 
-    def _runtime_ready(self, flavor=None):
+    def _runtime_ready(self, flavor=None, *, for_download=False):
         try:
             info = json.loads((self.runtime / ".spark-mind-runtime.json").read_text(encoding="utf-8"))
             version = info.get("python")
-            return (self._python().is_file() and info.get("version") == RUNTIME_VERSION
+            # A download-only dependency must not disable existing offline models.
+            compatible = info.get("version") == RUNTIME_VERSION or (
+                not for_download and info.get("version") == INFERENCE_VERSION)
+            return (self._python().is_file() and compatible
                     and (flavor is None or info.get("flavor") == flavor)
                     and self._runtime_uses_project_python()
                     and isinstance(version, list) and len(version) == 2
@@ -694,8 +698,9 @@ class LocalModelManager:
         stages = (
             ("正在更新安装工具", pip + ["pip>=25.3,<27"], 600),
             ("正在下载并安装 PyTorch", torch, 3600),
+            # HTTPX reads ALL_PROXY even when HTTP_PROXY and HTTPS_PROXY are set.
             ("正在下载并安装模型运行组件", pip + [f"transformers=={TRANSFORMERS_VERSION}",
-                                                    f"huggingface_hub=={HUB_VERSION}", "jinja2>=3.1"], 1800),
+                                                    f"huggingface_hub=={HUB_VERSION}", "httpx[socks]", "jinja2>=3.1"], 1800),
         )
         with tempfile.TemporaryDirectory(prefix=".spark-pip-", dir=self.directory) as temporary:
             self._pip_temp = Path(temporary)
@@ -709,7 +714,7 @@ class LocalModelManager:
                 self._pip_temp = None
         self._checkpoint()
         self._set_state(phase="verify-runtime", stage="正在检查运行环境", runtimeFile="", runtimeTotalBytes=None)
-        self._install_command([python, "-c", "from transformers import LlamaForCausalLM, Lfm2ForCausalLM"], 120)
+        self._install_command([python, "-c", "import socksio; from transformers import LlamaForCausalLM, Lfm2ForCausalLM"], 120)
         marker.write_text(json.dumps({"version": RUNTIME_VERSION, "flavor": flavor, "python": runtime_version}), encoding="utf-8")
 
     def _deploy(self, model_id, flavor, force=False):
@@ -717,8 +722,8 @@ class LocalModelManager:
             with self._work_lock:
                 self._checkpoint()
                 self._model_files(model_id)
-                needs_runtime = force or not self._runtime_ready(flavor)
                 needs_weights = force or not self._model_ready(model_id)
+                needs_runtime = force or not self._runtime_ready(flavor, for_download=needs_weights)
                 if needs_runtime or needs_weights:
                     self._set_state(stage="正在检测网络连接")
                     result = detect_download_source(proxy_environment(os.environ, self._download_proxy))

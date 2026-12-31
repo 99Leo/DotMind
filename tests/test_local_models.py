@@ -11,7 +11,7 @@ import time
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'backend'))
 import local_models
@@ -116,6 +116,17 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(options('llama', 'minicpm5-1b'), {'temperature': 0.7, 'top_p': 0.95})
         self.assertEqual(options('llama', 'minicpm5-2b'), {'temperature': 1.0, 'top_p': 0.95})
         self.assertEqual(options('lfm2', 'lfm2.5-350m'), {'temperature': 0.1, 'top_k': 50, 'repetition_penalty': 1.05})
+
+    def test_local_list_retries_only_sparse_samples_and_keeps_the_better_result(self):
+        full = '1. 确定主题\n2. 邀请成员\n3. 预订场地\n4. 准备书籍'
+        sparse = '场地：预订活动室'
+        for first, second, expected in [(sparse, full, full), (sparse, '空', sparse), (full, '', full)]:
+            generate = Mock(side_effect=[first, second])
+            self.assertEqual(local_model_worker.generate_branches(generate, {'temperature': 0.7}), expected)
+            self.assertEqual(generate.call_count, 1 if first == full else 2)
+            self.assertTrue(generate.call_args_list[0].kwargs['do_sample'])
+            if generate.call_count == 2:
+                self.assertFalse(generate.call_args.kwargs['do_sample'])
 
     def test_status_checks_each_model_once_and_requires_runtime_for_inference(self):
         for runtime_ready in (False, True):
@@ -459,7 +470,7 @@ if not pip:
              patch.object(self.manager, '_runtime_ready', wraps=self.manager._runtime_ready) as runtime_ready, \
              patch.object(self.manager, '_model_ready', wraps=self.manager._model_ready) as model_ready:
             self.client.post('/api/local-models/deploy', json={'modelId': 'lfm2.5-350m'})
-        runtime_ready.assert_called_once_with('cu128')
+            runtime_ready.assert_called_once_with('cu128', for_download=False)
         model_ready.assert_called_once_with('lfm2.5-350m')
         self.source_detector.assert_not_called()
         download.assert_not_called()
@@ -577,6 +588,8 @@ if not pip:
             torch_install = next(index for index, command in enumerate(commands) if any(part.startswith('torch==') for part in command))
             self.assertLess(pip_update, torch_install)
             self.assertTrue(any('https://download.pytorch.org/whl/cu128' in command for command in commands))
+            self.assertTrue(any('httpx[socks]' in command for command in commands))
+            self.assertTrue(any('import socksio' in command[-1] for command in commands))
             self.assertFalse(any(any(arg.startswith('hf-xet') for arg in command) for command in commands))
             self.assertEqual(download.call_args.kwargs['env']['HF_HUB_DISABLE_XET'], '1')
             self.assertTrue(self.manager._runtime_ready())
@@ -585,6 +598,28 @@ if not pip:
             runner.assert_not_called()
             download.assert_called_once()
             self.assertEqual(self.manager._state['status'], 'ready')
+
+    def test_socks_upgrade_is_needed_for_new_downloads_but_not_existing_offline_models(self):
+        self.fake_runtime('cu128')
+        marker = self.manager.runtime / '.spark-mind-runtime.json'
+        old = json.loads(marker.read_text(encoding='utf-8'))
+        old['version'] = local_models.INFERENCE_VERSION
+        marker.write_text(json.dumps(old), encoding='utf-8')
+        self.assertTrue(self.manager._runtime_ready())
+        self.assertFalse(self.manager._runtime_ready('cu128', for_download=True))
+        with patch.object(self.manager, '_model_ready', return_value=True), \
+             patch.object(self.manager, '_prepare_runtime') as prepare:
+            self.manager._deploy('minicpm5-1b', 'cu128')
+            self.source_detector.assert_not_called()
+            prepare.assert_not_called()
+        with patch.dict(os.environ, {'ALL_PROXY': 'socks5://127.0.0.1:1234'}), \
+             patch.object(self.manager, '_prepare_runtime', side_effect=self.fake_runtime) as prepare, \
+             patch('local_models._command', side_effect=self.fake_download) as download:
+            self.manager._deploy('minicpm5-1b', 'cu128')
+            prepare.assert_called_once_with('cu128', False)
+            self.assertEqual(download.call_args.kwargs['env']['ALL_PROXY'], os.environ['ALL_PROXY'])
+            self.assertTrue(self.manager._runtime_ready('cu128', for_download=True))
+            self.assertEqual(self.manager.status()['deployment']['status'], 'ready')
 
     def test_existing_model_runtime_is_reused_after_backend_python_changes(self):
         python = self.manager._python()

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from download_progress import DownloadProgress, observe_hub_downloads
 from model_catalog import MODEL_FILES, is_model_file, weight_files
+from prompt_design import local_branches
 
 
 MODEL_PATTERNS = [*sorted(MODEL_FILES), "model-*-of-*.safetensors"]
@@ -100,6 +101,19 @@ def sampling_options(model_type, model_id):
     return {"temperature": 1.0 if model_id == "minicpm5-2b" else 0.7, "top_p": 0.95}
 
 
+def generate_branches(generate, options):
+    content = generate(do_sample=True, **options)
+    if content.startswith(("[", "{", "```json")):
+        return content
+    count = len(local_branches(content))
+    if count < 3:
+        # Retry a sparse or malformed list once, without loading the model again.
+        retry = generate(do_sample=False, repetition_penalty=1.05)
+        if len(local_branches(retry)) > count:
+            return retry
+    return content
+
+
 def infer(directory, required_vram_mb, messages):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer, logging
@@ -127,13 +141,15 @@ def infer(directory, required_vram_mb, messages):
 
     token_ids = prompt_token_ids(tokenizer, messages)
     input_ids = torch.tensor([token_ids], dtype=torch.long, device=device)
-    with torch.inference_mode():
+    def generate(**options):
         result = model.generate(
             input_ids=input_ids, attention_mask=torch.ones_like(input_ids),
-            max_new_tokens=384, do_sample=True,
-            **sampling_options(model.config.model_type, Path(directory).name),
+            max_new_tokens=256, **options,
         )
-    content = tokenizer.decode(result[0][input_ids.shape[1]:], skip_special_tokens=True).strip()
+        return tokenizer.decode(result[0][input_ids.shape[1]:], skip_special_tokens=True).strip()
+
+    with torch.inference_mode():
+        content = generate_branches(generate, sampling_options(model.config.model_type, Path(directory).name))
     label = torch.cuda.get_device_name(int(device.split(":")[1])) if device.startswith("cuda:") else ("Apple GPU" if device == "mps" else "CPU")
     return {"content": content, "device": label}
 

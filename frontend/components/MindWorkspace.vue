@@ -137,7 +137,7 @@ import {
   duplicateMap, newProject, projectTemplates, findNodePath, fromSuggestions, makeId,
   markdown, normalizeTree, offlineSuggestions, parseMarkdown, restoreMap,
 } from '../utils/mindmap'
-import type { MindMap, MindNode, ProjectTemplate, Suggestion } from '../utils/mindmap'
+import type { MindMap, MindNode, ProjectTemplate, Suggestion, TemplateSeed } from '../utils/mindmap'
 import { defaultModelConfig, requestModelConfig, restoreModelConfig, storedModelConfig } from '../utils/modelConfig'
 import type { ModelConfig, ModelDialog } from '../utils/modelConfig'
 import { defaultDownloadProxy, restoreDownloadProxy } from '../utils/downloadProxy'
@@ -426,7 +426,7 @@ function duplicateSelectedMap(id: string) {
   closeMenu()
   if (source && canAddProject()) projectDialog.value = { action: 'copy', project: duplicateMap(source) }
 }
-function saveProject(title: string, layout: MindMap['layout']) {
+function saveProject(title: string, layout: MindMap['layout'], seed?: TemplateSeed) {
   if (!projectDialog.value) return
   const { action, project } = projectDialog.value
   projectDialog.value = null
@@ -434,9 +434,9 @@ function saveProject(title: string, layout: MindMap['layout']) {
     if (project.title !== title) replaceMap({ ...project, title, updatedAt: Date.now() })
     else if (action === 'save') markDirty()
   } else {
-    const root = action === 'create' ? { ...project.root, content: title } : project.root
-    maps.value = [{ ...project, layout, title, root, updatedAt: Date.now() }, ...maps.value]
-    showProject(project.id)
+    const next = action === 'create' ? newProject(title, project.template, seed) : project
+    maps.value = [{ ...next, layout, title, updatedAt: Date.now() }, ...maps.value]
+    showProject(next.id)
   }
   void persist()
 }
@@ -500,7 +500,7 @@ function exportMap(format: 'json' | 'md', id = activeId.value) {
   if (!map) return
   const name = map.title.replace(/[\\/:*?"<>|]/g, '_') + '.' + format
   if (format === 'md') downloadFile(name, new Blob([markdown(map.root)], { type: 'text/markdown;charset=utf-8' }))
-  else void exportJson(name, { format: 'dotmind', version: 1, title: map.title, root: map.root, layout: map.layout, theme: map.theme }, [map])
+  else void exportJson(name, { format: 'dotmind', version: 1, title: map.title, root: map.root, layout: map.layout, theme: map.theme, template: map.template }, [map])
 }
 function exportWorkspace() {
   void exportJson('dotmind-workspace-backup.json', workspaceSnapshot(), maps.value)
@@ -756,6 +756,10 @@ textarea::placeholder, input::placeholder { color: #bdbdc7; }
 .calling { font-size: 12px; }
 .preference-check { display: flex; align-items: center; gap: 8px; margin-top: 20px; font-weight: 400; }
 .preference-check input { width: 15px; height: 15px; margin: 0; accent-color: #7461cd; }
+@media (min-width: 1200px) {
+  .editing .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .editing .top-actions { justify-self: end; }
+}
 @media (max-width: 1180px) {
   .topbar { padding: 0 4%; }
   .editing .top-actions { gap: 4px; }

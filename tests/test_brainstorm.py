@@ -84,6 +84,51 @@ class BrainstormTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.parse_suggestions("not json")
 
+    def test_local_rows_become_distinct_branches_with_only_valid_citations(self):
+        answer = ("<think>不展示｜草稿</think>\n「交换书籍｜每人带一本书」\n"
+                  "额外解释\n2. **轮流主持** | 每次邀请一位新成员 [1]\n"
+                  "交换书籍｜重复的标题\n- 投票选书｜提前收集书单 [9]\n未完成｜")
+        items = server.parse_suggestions(answer, {1}, local=True)
+        self.assertEqual([item['content'] for item in items], ['交换书籍', '轮流主持', '投票选书'])
+        self.assertEqual(items[0]['children'], [{'content': '每人带一本书', 'children': []}])
+        self.assertEqual(items[1]['sourceIds'], [1])
+        self.assertNotIn('sourceIds', items[2])
+        self.assertEqual(items[2]['children'][0]['content'], '提前收集书单')
+        with self.assertRaises(ValueError):
+            server.parse_suggestions("标题一｜说明")
+        with self.assertRaises(ValueError):
+            server.parse_suggestions("<think>不展示｜草稿", local=True)
+        self.assertEqual(server.parse_suggestions('["保留 JSON"]', local=True)[0]['content'], '保留 JSON')
+
+    def test_local_generation_preserves_instructions_and_keeps_the_current_topic_near_the_end(self):
+        config = {'provider': 'local', 'localModel': 'minicpm5-1b'}
+        with patch.object(server.app.config['LOCAL_MODEL_MANAGER'], 'infer',
+                          return_value={'content': '试读小组｜邀请三名新用户', 'device': 'CPU'}) as infer:
+            response = self.client.post('/api/brainstorm', json={
+                **self.body, 'config': config, 'path': ['阅读计划', '用户需求'],
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['suggestions'][0]['content'], '试读小组')
+        system, user = infer.call_args.args[1]
+        self.assertIn('短标题', system['content'])
+        self.assertIn('聚焦新用户', user['content'])
+        self.assertIn('阅读计划 → 用户需求', user['content'])
+        self.assertIn('主题：用户需求', user['content'])
+        self.assertIn('开放问题', user['content'])
+
+    def test_small_models_can_use_colons_extra_separators_or_numbered_lists(self):
+        response = '读者：借阅方便\n**居民**｜空间共享 | 维护成本｜额外描述\n✍️｜提前准备书单'
+        items = server.parse_suggestions(response, local=True)
+        self.assertEqual([row['content'] for row in items], ['读者', '居民', '提前准备书单'])
+        self.assertEqual([child['content'] for child in items[1]['children']], ['空间共享', '维护成本'])
+        self.assertEqual(items[2]['children'], [])
+        bullets = server.parse_suggestions('1. 招募志愿者\n2、联系场地\n3. 招募志愿者', local=True)
+        self.assertEqual([row['content'] for row in bullets], ['招募志愿者', '联系场地'])
+        rows = server.parse_suggestions('1. 读书会：选书\n2. 读书会：分组\n3. 读书会：交流', local=True)
+        self.assertEqual([row['content'] for row in rows], ['选书', '分组', '交流'])
+        with self.assertRaises(ValueError):
+            server.parse_suggestions('这是一段没有分支的文字', local=True)
+
 
 if __name__ == "__main__":
     unittest.main()

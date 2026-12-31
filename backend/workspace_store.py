@@ -61,7 +61,9 @@ def validate_workspace(workspace):
                 raise ValueError("模型设置格式无效。")
 
     required_map_fields = {"id", "title", "updatedAt", "root"}
-    allowed_map_fields = required_map_fields | {"layout", "theme"}
+    allowed_map_fields = required_map_fields | {"layout", "theme", "template"}
+    required_node_fields = {"id", "content", "children"}
+    allowed_node_fields = required_node_fields | {"collapsed", "media", "role"}
     map_ids = set()
     media_sizes = {}
     for mindmap in maps:
@@ -71,6 +73,8 @@ def validate_workspace(workspace):
             raise ValueError("导图结构无效。")
         if "theme" in mindmap and mindmap["theme"] not in ("iris", "ocean", "forest", "sunset"):
             raise ValueError("导图主题无效。")
+        if "template" in mindmap and mindmap["template"] not in ("ideas", "plan", "notes"):
+            raise ValueError("导图模板无效。")
         map_id, title, updated = mindmap["id"], mindmap["title"], mindmap["updatedAt"]
         if not isinstance(map_id, str) or not map_id or len(map_id) > 128 or map_id in map_ids:
             raise ValueError("导图 ID 无效或重复。")
@@ -82,8 +86,11 @@ def validate_workspace(workspace):
         node_ids = set()
 
         def visit(node, depth):
-            if not isinstance(node, dict) or not {"id", "content", "children"} <= set(node) or set(node) - {"id", "content", "children", "collapsed", "media"}:
+            if not isinstance(node, dict) or not required_node_fields <= node.keys() <= allowed_node_fields:
                 raise ValueError("节点格式无效。")
+            if "role" in node and node["role"] not in (
+                    "pool", "shortlist", "todo", "doing", "done", "chapter", "quote", "reflection"):
+                raise ValueError("节点角色无效。")
             node_id, content, children = node["id"], node["content"], node["children"]
             if not isinstance(node_id, str) or not node_id or len(node_id) > 128 or node_id in node_ids:
                 raise ValueError("节点 ID 无效或重复。")

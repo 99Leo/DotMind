@@ -143,7 +143,8 @@ input::placeholder { color: #9398aa; }
 .projects article { position: relative; min-width: 0; border: 1px solid #e3e5ee; background: white; border-radius: 14px; box-shadow: 0 2px 5px #2d285205; transition: transform .18s, box-shadow .18s; }
 .projects article:hover { border-color: #c6bef0; }
 .map-select { display: block; overflow: hidden; width: 100%; border-radius: inherit; text-align: left; }
-.thumbnail { display: block; aspect-ratio: 1.75; padding: 10px; border-bottom: 1px solid #eeeef4; background: radial-gradient(#e7e8f2 .8px, transparent 1px) center / 13px 13px, #fefeff; }
+.thumbnail { display: block; aspect-ratio: 1.75; border-bottom: 1px solid #eeeef4; }
+.thumbnail svg { padding: 10px; }
 .details { gap: 10px; padding: 16px 42px 16px 15px; }
 .file-icon { width: 33px; height: 33px; flex: none; border-radius: 9px; }
 .summary { flex: 1; min-width: 0; }

@@ -7,7 +7,10 @@
 import { onMounted, ref, watch } from 'vue'
 
 const props = defineProps<{ text: string, selectAll: boolean }>()
-const emit = defineEmits<{ finish: [value: string, action: 'confirm' | 'cancel' | 'child' | 'blur'] }>()
+const emit = defineEmits<{
+  finish: [value: string, action: 'confirm' | 'cancel' | 'child' | 'blur']
+  resize: [height: number]
+}>()
 const value = ref(props.text)
 const field = ref<HTMLTextAreaElement>()
 let finished = false
@@ -35,6 +38,7 @@ function resize() {
   if (!el) return
   el.style.height = 'auto'
   el.style.height = el.scrollHeight + 4 + 'px'
+  emit('resize', el.offsetHeight)
 }
 onMounted(() => {
   resize()

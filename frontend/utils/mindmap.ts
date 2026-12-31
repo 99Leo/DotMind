@@ -6,17 +6,29 @@ export const layouts = {
 } as const
 
 export const themes = {
-  iris: { name: '鸢尾', root: '#6849cd', colors: ['#8060da', '#279d92', '#df883f', '#4e88de', '#cf6089', '#79a24b'] },
-  ocean: { name: '海岸', root: '#205ba9', colors: ['#347cdb', '#11a2b0', '#5f71d7', '#328fae', '#594bc2', '#2781c1'] },
-  forest: { name: '松林', root: '#14695a', colors: ['#30967b', '#77a13e', '#b68c36', '#388b98', '#309a52', '#799049'] },
-  sunset: { name: '落日', root: '#bd484b', colors: ['#e07347', '#d85d81', '#d19d31', '#9959af', '#db5570', '#b67442'] },
-}
+  iris: { name: '鸢尾', root: '#423886', paper: '#fcfcff', line: true,
+    colors: ['#8362ec', '#13aa96', '#f18b42', '#438bed', '#df5a92', '#83a83b'] },
+  ocean: { name: '海岸', root: '#124c83', paper: '#f6faff', line: false,
+    colors: ['#397fe4', '#169daf', '#6672d8', '#338cc5', '#5664ab', '#2899a1'] },
+  forest: { name: '松林', root: '#19584a', paper: '#fafbf6', line: true,
+    colors: ['#3c9878', '#8ba13f', '#ce9340', '#388d98', '#5c9160', '#978148'] },
+  sunset: { name: '落日', root: '#893c54', paper: '#fffbf7', line: false,
+    colors: ['#ea7652', '#d75686', '#de9926', '#a864bd', '#df606d', '#b88156'] },
+} as const
 export type MapTheme = keyof typeof themes
+
+export function branchColor(theme: typeof themes[MapTheme], index: number) {
+  return theme.colors[index % theme.colors.length]
+}
+
+export const roles = ['pool', 'shortlist', 'todo', 'doing', 'done', 'chapter', 'quote', 'reflection'] as const
+export type TopicRole = typeof roles[number]
 
 export interface MindNode {
   id: string
   content: string
   children: MindNode[]
+  role?: TopicRole
   collapsed?: boolean
   media?: MediaItem[]
 }
@@ -28,6 +40,7 @@ export interface MindMap {
   root: MindNode
   layout?: MapLayout
   theme?: MapTheme
+  template?: Exclude<ProjectTemplate, 'blank'>
 }
 
 export type Suggestion = { content: string, children?: Suggestion[], sourceIds?: number[] }
@@ -48,18 +61,44 @@ export const projectTemplates = [
 ] as const
 export type ProjectTemplate = typeof projectTemplates[number]['id']
 
-const branches = {
-  blank: [],
-  ideas: [['从问题出发', '要解决什么？', '谁会从中受益？'], ['打开新视角', '换个角色', '反向思考'], ['收集可能性', '自由联想', '组合想法'], ['迈出第一步', '最小实验', '验证效果']],
-  plan: [['项目目标', '预期成果', '验收标准'], ['任务分解', '负责人', '优先级'], ['时间安排', '里程碑', '交付日期'], ['资源与风险', '资源清单', '应对方案']],
-  notes: [['书籍信息', '作者', '阅读背景'], ['核心观点', '主要论点', '关键论据'], ['精彩摘录', '原文', '页码'], ['个人思考', '新的启发', '实际应用']],
+export type TemplateSeed = {
+  question?: string, goal?: string, items?: string[], author?: string, chapter?: string
 }
 
-export function newProject(title: string, template: ProjectTemplate = 'blank'): MindMap {
-  const topics = branches[template].map(([topic, ...ideas]) => makeNode(topic, ideas.map(idea => makeNode(idea))))
-  const layout = template === 'plan' ? 'tree' : template === 'notes' ? 'right' : 'mindmap'
-  const theme = template === 'plan' ? 'ocean' : template === 'notes' ? 'forest' : 'iris'
-  return { id: makeId(), title, updatedAt: Date.now(), root: makeNode(title, topics), layout, theme }
+export const sections = {
+  pool: '灵感池', shortlist: '入选方案', todo: '待办', doing: '进行中', done: '已完成',
+}
+
+export function section(role: keyof typeof sections, children: MindNode[] = []): MindNode {
+  return { ...makeNode(sections[role], children), role }
+}
+
+export function newProject(title: string, template: ProjectTemplate = 'blank', seed: TemplateSeed = {}): MindMap {
+  const base = { id: makeId(), title, updatedAt: Date.now() }
+  const topics = (...labels: string[]) => labels.map(text => makeNode(text))
+  switch (template) {
+    case 'blank':
+      return { ...base, layout: 'mindmap', theme: 'iris', root: makeNode(title) }
+    case 'ideas':
+      return { ...base, template, layout: 'mindmap', theme: 'iris', root: makeNode(seed.question || title, [
+        section('pool', topics(...(seed.items || []))),
+        makeNode('换个角度', topics('第一次接触的人会怎么做？', '只有一天时间，能试什么？')),
+        section('shortlist'),
+        makeNode('反向思考', topics('怎样做一定会失败？', '把最麻烦的一步去掉呢？')),
+      ]) }
+    case 'plan':
+      return { ...base, template, layout: 'tree', theme: 'ocean', root: makeNode(title, [
+        makeNode('交付目标', topics(seed.goal || '最终要交付什么？', '怎样才算验收通过？')),
+        section('todo', topics(...(seed.items?.length ? seed.items : ['确认范围和分工', '完成第一版', '组织评审与验收']))),
+        section('doing'), section('done'),
+      ]) }
+    case 'notes':
+      return { ...base, template, layout: 'right', theme: 'forest', root: makeNode(title, [
+        makeNode('阅读前', topics(...(seed.author ? ['作者 · ' + seed.author] : []), '我想从书里找到什么答案？')),
+        { ...makeNode(seed.chapter || '第一章', topics('用自己的话概括核心观点', '作者给出了哪些证据？')), role: 'chapter' },
+        makeNode('读后回顾', topics('我改变了什么看法？', '可以试着做哪件事？')),
+      ]) }
+  }
 }
 
 // Match the portable folder names used by the draft store.
@@ -98,6 +137,7 @@ export function normalizeTree(input: unknown, preserveIds = false): MindNode {
     const id = preserveIds ? item.id as string : makeId()
     if (preserveIds) ids.add(id)
     const node: MindNode = { id, content, children: ((item.children || []) as unknown[]).map(child => visit(child, depth + 1)) }
+    if (roles.includes(item.role as TopicRole)) node.role = item.role as TopicRole
     if (item.collapsed === true) node.collapsed = true
     if (item.media !== undefined) node.media = normalizeMedia(item.media)
     return node
@@ -115,6 +155,7 @@ export function restoreMap(value: unknown, preserveIds = false): MindMap {
     title: (title || root.content).slice(0, 80),
     updatedAt: preserveIds && typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
     root,
+    ...(item.template === 'ideas' || item.template === 'plan' || item.template === 'notes' ? { template: item.template } : {}),
     ...(typeof item.layout === 'string' && Object.hasOwn(layouts, item.layout) ? { layout: item.layout as MapLayout } : {}),
     ...(typeof item.theme === 'string' && Object.hasOwn(themes, item.theme) ? { theme: item.theme as MapTheme } : {}),
   }

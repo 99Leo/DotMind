@@ -1,10 +1,13 @@
 <template>
   <section class="board" aria-label="思维导图编辑区">
     <MindCanvas ref="canvas" :root="draft?.root ?? project.root" :selected-id="draft?.id ?? selectedId"
-      :editing-id="draft?.id" :initial-text="draft?.text" :layout="project.layout" :theme="project.theme"
+      :template="project.template" :tasks="plan?.tasks" @complete="toggleTask"
+      :editing-id="draft?.id" :initial-text="draft?.text" :layout="project.layout" :theme="previewTheme ?? project.theme" :style-panel="stylePanel"
       :outline="outline" :blocked="blocked || mediaIndex !== null || viewer !== null"
       @files="dropFiles" @view="viewImage" @resize="resizePhoto" @select="select" @edit="edit" @finish="finish" @insert="insert('child')"
       @toggle="toggle" @move="move" @context="openContext" @media="openMedia" />
+    <TemplateTools v-if="project.template" :project="project" :path="path" :plan="plan"
+      @apply="applyChange" @locate="locate" @notify="notify" />
     <MediaDialog v-if="mediaIndex !== null" ref="mediaDialog" :items="topic.media || []" :title="topic.content"
       :start="mediaIndex" :dropped="dropped" @change="changeMedia" @view="viewImage(topic.id, $event)" @close="closeMedia" />
     <ImageViewer v-if="viewer" :items="viewer.items" :start="viewer.start" @close="closeViewer"/>
@@ -22,23 +25,34 @@
       </div>
       <div class="group">
         <button title="管理多媒体，也可以把图片、音频和视频拖放到主题上" aria-label="多媒体" aria-haspopup="dialog" @click="openMedia()"><AppIcon name="media"/><span>多媒体</span></button>
-        <button title="结构与主题配色" aria-label="样式" :aria-expanded="popup === 'style'" @click="show('style')"><AppIcon name="palette" /><span>样式</span></button>
+        <button title="结构与主题风格" aria-label="样式" :aria-expanded="popup === 'style'" @click="show('style')"><AppIcon name="palette" /><span>样式</span></button>
         <button title="查找主题 (Ctrl+F)" aria-label="查找主题" :aria-expanded="popup === 'search'" @click="show('search')"><AppIcon name="search" /></button>
         <button title="更多主题操作" aria-label="更多主题操作" :aria-expanded="popup === 'more'" @click="show('more')">•••</button>
       </div>
     </div>
 
-    <div v-if="popup === 'style'" class="floating popover formatting" aria-label="导图样式">
+    <div v-if="popup === 'style'" ref="stylePanel" class="floating popover formatting" aria-label="导图样式">
       <h3>结构</h3>
       <div class="choices">
         <button v-for="(label, key) in layouts" :key="key" :aria-pressed="(project.layout || 'mindmap') === key" @click="format({ layout: key })">
           <AppIcon :name="key" />{{ label }}
         </button>
       </div>
-      <h3>主题配色</h3>
-      <div class="choices palette">
-        <button v-for="(theme, key) in themes" :key="key" :aria-pressed="(project.theme || 'iris') === key" @click="format({ theme: key })">
-          <span><i v-for="color in [theme.root, ...theme.colors.slice(0, 3)]" :key="color" :style="{ background: color }"/></span>{{ theme.name }}
+      <h3>主题风格 <small>悬停预览，点击应用</small></h3>
+      <div class="choices palette" @mouseleave="previewTheme = undefined" @focusout="previewTheme = undefined">
+        <button v-for="(theme, key) in themes" :key="key" :aria-pressed="(project.theme || 'iris') === key"
+          @mouseenter="previewTheme = key" @focus="previewTheme = key" @click="format({ theme: key })">
+          <svg viewBox="0 0 132 54" aria-hidden="true" :style="{ background: theme.paper }">
+            <g v-for="(color, i) in theme.colors.slice(0,4)" :key="color" :color="color"
+              :transform="`translate(66 27) scale(${i % 2 ? -1 : 1} ${i < 2 ? -1 : 1})`">
+              <path d="M12 0 C20 0 17 12 26 12" stroke="currentColor" stroke-width="2.5" fill="none" />
+              <rect x="24" y="6" width="18" height="12" rx="4" fill="currentColor" fill-opacity=".35"/>
+              <path d="M42 12 C48 12 46 6 51 6 H61 M42 12 C48 12 46 18 51 18 H61" stroke="currentColor" stroke-width="1.4" fill="none"/>
+              <path v-if="!theme.line || project.layout === 'tree'" d="M51 6 H61 M51 18 H61" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+            </g>
+            <rect x="51" y="19" width="30" height="16" rx="5" :fill="theme.root"/>
+          </svg>
+          {{ theme.name }}
         </button>
       </div>
     </div>
@@ -77,7 +91,7 @@
       <div v-for="[label, key] in shortcuts" :key="key">{{ label }}<kbd>{{ key }}</kbd></div>
     </div>
     <div v-if="notice" class="notice" role="status">{{ notice }}</div>
-    <div v-else-if="showHints && !popup" class="hints">
+    <div v-else-if="showHints && !popup && !project.template" class="hints">
       <template v-if="draft"><kbd>Enter</kbd> 确认 <kbd>Tab</kbd> 继续添加子主题 <kbd>Esc</kbd> 取消</template>
       <template v-else-if="topic.media?.some(item => item.type.startsWith('image/'))">
         双击图片查看大图<span v-if="!outline">拖动图片右下角调整大小</span>
@@ -93,8 +107,10 @@ import AppIcon from './AppIcon.vue'
 import ImageViewer from './ImageViewer.vue'
 import MediaDialog from './MediaDialog.vue'
 import MindCanvas from './MindCanvas.vue'
+import TemplateTools from './TemplateTools.vue'
+import { planState, placeIn, type Change } from '../utils/templateActions'
 import type { ImageSize, MediaItem } from '../utils/media'
-import { countNodes, findNode, findNodePath, layouts, makeNode, normalizeTree, themes, type MindMap, type MindNode } from '../utils/mindmap'
+import { countNodes, findNode, findNodePath, layouts, makeNode, normalizeTree, themes, type MapTheme, type MindMap, type MindNode } from '../utils/mindmap'
 import { expandAncestors, insertNode, moveBranch, removeBranch, reorderBranch, replaceNode, setCollapsed, type InsertMode } from '../utils/treeEdit'
 
 const props = defineProps<{
@@ -117,12 +133,15 @@ const parent = computed(() => path.value.at(-2))
 const topic = computed(() => path.value.at(-1) || props.project.root)
 const index = computed(() => parent.value?.children.indexOf(topic.value) ?? -1)
 const total = computed(() => countNodes(props.project.root))
+const plan = computed(() => props.project.template === 'plan' ? planState(props.project.root) : undefined)
 const draft = shallowRef<{ root: MindNode, id: string, text?: string } | null>(null)
 type Snapshot = { project: MindMap, selectedId: string }
 const undoStack = shallowReactive<Snapshot[]>([])
 const redoStack = shallowReactive<Snapshot[]>([])
 type Panel = 'style' | 'search' | 'more' | 'context' | 'help'
 const popup = ref<Panel | null>(null)
+const previewTheme = ref<MapTheme>()
+const stylePanel = ref<HTMLDivElement>()
 const contextStyle = ref({})
 const notice = ref('')
 let timer: ReturnType<typeof setTimeout>
@@ -198,6 +217,22 @@ function commit(project: MindMap, id: string, focus = true) {
 function commitRoot(root: MindNode, id: string, focus = true) {
   if (root !== props.project.root) commit({ ...props.project, root }, id, focus)
   else focusTopic(focus)
+}
+function applyChange({ root, id }: Change, focus = true) {
+  popup.value = null
+  commitRoot(root, id, focus)
+}
+function locate(id: string) {
+  const root = props.project.root
+  const expanded = expandAncestors(root, findNodePath(root, id))
+  if (root === expanded) select(id)
+  commitRoot(expanded, id)
+}
+function toggleTask(id: string) {
+  const status = plan.value?.tasks.get(id)
+  if (!status) return
+  try { applyChange(placeIn(props.project.root, status === 'done' ? 'todo' : 'done', id)) }
+  catch (error) { notify((error as Error).message) }
 }
 function history(from: Snapshot[], to: Snapshot[]) {
   const next = from.pop()
@@ -371,7 +406,10 @@ function step(offset: number) {
   else { select(id); focusTopic(false) }
 }
 watch(query, () => { cursor.value = 0; step(0) })
-watch(popup, panel => { if (panel !== 'search') query.value = '' })
+watch(popup, panel => {
+  if (panel !== 'search') query.value = ''
+  if (panel !== 'style') previewTheme.value = undefined
+})
 watch(() => props.outline, () => focusTopic())
 watch(() => props.blocked, blocked => { if (blocked) popup.value = null })
 
@@ -437,8 +475,8 @@ defineExpose({ commitRoot, notify, finishMedia, commitInput: () => canvas.value?
 </script>
 
 <style scoped>
-.board { flex: 1; position: relative; min-width: 0; background: radial-gradient(#dcdeea .85px, transparent 1px) center/22px 22px, #f9faff; }
-.floating { position: absolute; z-index: 4; display: flex; align-items: center; padding: 5px; background: white; border-radius: 12px; border: 1px solid #e4e6ef; box-shadow: 0 3px 14px #3238590c, 0 1px 3px #32385906; }
+.board { flex: 1; position: relative; min-width: 0; }
+.floating { position: absolute; z-index: 4; display: flex; align-items: center; padding: 5px; background: white; border-radius: 13px; border: 1px solid #e4e6ef; box-shadow: 0 6px 20px -6px #3339601a, 0 1px 4px #33396008; }
 .tools { left: 50%; transform: translateX(-50%); top: 18px; }
 .group { display: flex; gap: 2px; align-items: center; padding: 0 6px; }
 .group + .group { border-left: 1px solid #e8e8ef; }
@@ -457,15 +495,20 @@ kbd { font: inherit; font-size: 11px; background: #f5f6fa; padding: 3px 6px; bor
 .notice { padding: 10px 20px; border-radius: 8px; background: #2d3041; color: white; bottom: 76px; z-index: 6; font-size: 13px; max-width: 95%; white-space: normal; overflow-wrap: anywhere; }
 .popover { z-index: 6; display: block; top: 72px; left: 50%; transform: translateX(-50%); padding: 14px; box-shadow: 0 10px 40px #2c244b19; overflow: auto; max-height: calc(100% - 82px); }
 h3 { font-size: 13px; font-weight: 600; margin-bottom: 12px; }
-.formatting { width: min(374px,96%); padding: 18px; }
+.formatting { width: min(356px,96%); padding: 16px; }
+.formatting h3 { display: flex; align-items: baseline; justify-content: space-between; }
+.formatting small { font-weight: 400; font-size: 11px; color: #707990; }
+@container editor (min-width: 920px) {
+  .formatting { left: auto; right: 20px; transform: none; }
+}
 .choices { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; }
 .choices + h3 { margin-top: 22px; }
 .choices button { flex-direction: column; height: 72px; border: 1px solid #e6e6ef; padding: 0; font-size: 12px; }
 .choices svg { width: 32px; height: 28px; stroke-width: 1.35; }
 .choices button[aria-pressed=true] { border-color: #8671df; }
-.palette button { height: 57px; }
-.palette span { display: flex; gap: 2px; }
-.palette i { width: 12px; height: 12px; border-radius: 50%; }
+.palette { grid-template-columns: 1fr 1fr; gap: 9px; }
+.palette button { padding: 4px 4px 7px; height: auto; border-radius: 9px; }
+.palette svg { width: 100%; height: 58px; border-radius: 6px; }
 .finder { display: flex; width: min(344px,96%); gap: 4px; padding: 7px 10px; color: #787f95; }
 .finder button { min-width: 26px; padding: 0 4px; }
 .finder input { flex: 1; width: 0; border: 0; outline: none; height: 30px; }

@@ -28,8 +28,15 @@ static class DesktopSmoke
             var saved = File.ReadAllText(@"draft\项目规划\project.json");
             if (File.ReadAllText(@"draft\.workspace.json").Contains("test-temporary-key"))
                 throw new Exception("A temporary API key was persisted");
-            if (!saved.Contains("退出前的编辑") || !saved.Contains("\"layout\":\"tree\""))
-                throw new Exception("Last edit or layout was lost");
+            if (!saved.Contains("退出前的编辑") || !saved.Contains("\"layout\":\"tree\"") || !saved.Contains("\"theme\":\"ocean\""))
+                throw new Exception("Last edit, layout or theme was lost");
+            var ideas = File.ReadAllText(@"draft\头脑风暴\project.json");
+            var notes = File.ReadAllText(@"draft\读书笔记\project.json");
+            if (!ideas.Contains("\"template\":\"ideas\"") || !ideas.Contains("邀请读者试用") || !ideas.Contains("\"role\":\"shortlist\"")
+                || !notes.Contains("\"template\":\"notes\"") || !notes.Contains("第二章 观察") || !notes.Contains("P.42")
+                || !notes.Contains("带着问题观察") || !notes.Contains("下次先列出问题") || !notes.Contains("\"role\":\"reflection\"")
+                || !saved.Contains("\"template\":\"plan\"") || File.ReadAllText(@"draft\未命名项目\project.json").Contains("\"template\""))
+                throw new Exception("Saved project did not preserve its template or entries");
             if (!saved.Contains("\"displayWidth\":176") || !saved.Contains("\"displayHeight\":176"))
                 throw new Exception("Resized thumbnail was not saved");
             if (!saved.Contains("media/") || saved.Contains("base64") || saved.Contains("mediaData")
@@ -59,6 +66,7 @@ static class DesktopSmoke
                 await WaitFor(view, ".map-select", "项目规划");
                 await view.ExecuteScriptAsync("document.querySelector('.map-select').click()");
                 await WaitFor(view, ".topic.root .label", "退出前的编辑");
+                await WaitFor(view, ".workflow.plan .count", "完成 0/3");
                 await WaitForThumbnail(view);
                 await CheckDecoded(view, "document.querySelector('.topic.root .picture').offsetWidth === 176");
                 await Click(view, ".topic.root .badge");
@@ -70,13 +78,13 @@ static class DesktopSmoke
                 window.Close();
                 return;
             }
-            await view.ExecuteScriptAsync("document.querySelector('.templates .plan').click()");
-            await WaitFor(view, ".modal .primary");
-            await view.ExecuteScriptAsync("document.querySelector('.modal .primary').click()");
-            await WaitFor(view, ".topic.root .label");
+            await TestQuickStart(view);
+            await CreateProject(view, "plan");
             await CheckDecoded(view, "document.title === '项目规划 · DotMind'");
             await WaitFor(view, ".save-status", "已保存");
             if (!File.Exists(@"draft\项目规划\project.json")) throw new Exception("Save did not create a project");
+            await TestThemePreview(view);
+            await TestTaskProgress(view);
             await TestMedia(view);
             await TestImage(view);
             await TestPortableExport(view);
@@ -97,6 +105,74 @@ static class DesktopSmoke
         }
     }
 
+    static async Task CreateProject(dynamic view, string template)
+    {
+        await Click(view, ".templates ." + template);
+        await Click(view, ".modal .primary:enabled");
+        await WaitFor(view, ".topic.root .label");
+        await WaitFor(view, ".save-status", "已保存");
+    }
+
+    static async Task TestQuickStart(dynamic view)
+    {
+        await CreateProject(view, "blank");
+        await CheckDecoded(view, "document.querySelectorAll('.topic').length === 1 && !document.querySelector('.workflow')");
+        await Click(view, ".breadcrumb .back");
+
+        await CreateProject(view, "ideas");
+        await view.ExecuteScriptAsync(@"
+            window.fillField = (selector, value) => {
+                const field = document.querySelector(selector);
+                field.value = value;
+                field.dispatchEvent(new Event('input', {bubbles:true}));
+            };
+            fillField('.workflow.ideas input', '邀请读者试用')");
+        await Click(view, ".capture button:enabled");
+        await WaitFor(view, ".topic.selected .label", "邀请读者试用");
+        await Click(view, ".workflow.ideas .action:enabled", "选入方案");
+        await WaitFor(view, ".workflow.ideas .count", "已选 1");
+        await WaitFor(view, ".workflow.ideas .action", "放回灵感池");
+        await WaitFor(view, ".save-status", "已保存");
+        await Click(view, ".breadcrumb .back");
+
+        await CreateProject(view, "notes");
+        await Click(view, ".workflow.notes button", "新增章节");
+        await WaitFor(view, "dialog.entry[open] input");
+        await view.ExecuteScriptAsync("fillField('dialog.entry input', '第二章 观察')");
+        await Click(view, "dialog.entry .primary:enabled", "创建章节");
+        await WaitFor(view, ".topic.selected[data-role=chapter]", "第二章 观察");
+        await CheckDecoded(view, "!document.querySelector('dialog.entry')");
+        await Click(view, ".workflow.notes .primary", "记摘录");
+        await WaitFor(view, "dialog.entry[open] p", "第二章 观察");
+        await view.ExecuteScriptAsync(@"
+            fillField('dialog.entry textarea', '带着问题观察');
+            fillField('dialog.entry input', '42');
+            fillField('dialog.entry label:last-of-type textarea', '下次先列出问题')");
+        await Click(view, "dialog.entry .primary:enabled", "保存摘录");
+        await WaitFor(view, ".topic.selected[data-role=quote]", "P.42");
+        await WaitFor(view, ".topic[data-role=reflection]", "下次先列出问题");
+        await WaitFor(view, ".save-status", "已保存");
+        await Click(view, ".breadcrumb .back");
+    }
+
+    static async Task TestTaskProgress(dynamic view)
+    {
+        await WaitFor(view, ".workflow.plan .count", "完成 0/3");
+        await Click(view, ".topic[data-stage=todo] .label");
+        await Click(view, ".stages .doing");
+        await Click(view, ".topic.selected[data-stage=doing] .task-check");
+        await WaitFor(view, ".workflow.plan .count", "完成 1/3");
+        await WaitFor(view, ".topic.selected[data-stage=done] [aria-checked=true]");
+        await Click(view, "button[aria-label=撤销]:enabled");
+        await WaitFor(view, ".topic.selected[data-stage=doing]");
+        await WaitFor(view, ".workflow.plan .count", "完成 0/3");
+        await Click(view, "button[aria-label=撤销]:enabled");
+        await WaitFor(view, ".topic.selected[data-stage=todo]");
+        await Click(view, ".topic.root .label");
+        await WaitFor(view, ".topic.root.selected");
+        await WaitFor(view, ".save-status", "已保存");
+    }
+
     static async Task WaitForThumbnail(dynamic view)
     {
         await WaitFor(view, ".topic.root .photo img");
@@ -115,7 +191,34 @@ static class DesktopSmoke
             if (await view.ExecuteScriptAsync(expression) == "true") return;
             await Task.Delay(100);
         }
-        throw new Exception("Media check failed: " + expression);
+        throw new Exception("Desktop check failed: " + expression);
+    }
+
+    static async Task TestThemePreview(dynamic view)
+    {
+        const string paper = "getComputedStyle(document.querySelector('.viewport')).backgroundColor";
+        const string selected = ".palette button[aria-pressed=true]";
+        const string tree = ".formatting .choices:not(.palette) button[aria-pressed=true]";
+        await Click(view, "button[aria-label=样式]");
+        await WaitFor(view, tree, "组织结构图");
+        await WaitFor(view, selected, "海岸");
+        string original = await view.ExecuteScriptAsync(paper);
+        await view.ExecuteScriptAsync("document.querySelector('.palette button:first-child').dispatchEvent(new MouseEvent('mouseenter'))");
+        await CheckDecoded(view, paper + " !== " + original);
+        await WaitFor(view, selected, "海岸");
+        await view.ExecuteScriptAsync("document.querySelector('.palette').dispatchEvent(new MouseEvent('mouseleave'))");
+        await CheckDecoded(view, paper + " === " + original);
+        await WaitFor(view, "button[aria-label=撤销]:disabled");
+
+        await Click(view, ".palette button:first-child", "鸢尾");
+        await WaitFor(view, selected, "鸢尾");
+        await WaitFor(view, tree, "组织结构图");
+        await CheckDecoded(view, paper + " !== " + original);
+        await Click(view, "button[aria-label=撤销]:enabled");
+        await CheckDecoded(view, paper + " === " + original);
+        await WaitFor(view, "button[aria-label=撤销]:disabled");
+        await WaitFor(view, ".topic.root.down");
+        await WaitFor(view, ".save-status", "已保存");
     }
 
     static async Task TestMedia(dynamic view)

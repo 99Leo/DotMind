@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findNode, findNodePath, markdown, normalizeTree, offlineSuggestions, fromSuggestions, countNodes, parseMarkdown, newProject, projectTemplates, folderName, availableName, duplicateMap, restoreMap } from '../frontend/utils/mindmap.ts'
+import { addChapter, addReadingNote, newTask, placeIn, planState } from '../frontend/utils/templateActions.ts'
+import { insertNode, moveBranch, removeBranch, replaceNode } from '../frontend/utils/treeEdit.ts'
+import { importProject, portableJson } from '../frontend/utils/projectFiles.ts'
+import { makeNode, findNode, findNodePath, markdown, normalizeTree, offlineSuggestions, fromSuggestions, countNodes, parseMarkdown, newProject, projectTemplates, folderName, availableName, duplicateMap, restoreMap } from '../frontend/utils/mindmap.ts'
 
 test('duplicate labels remain independently addressable after import', () => {
   const root = normalizeTree({ content: '主题', children: [{ content: '重复' }, { content: '重复' }] })
@@ -118,10 +121,82 @@ test('each template starts an isolated project with the chosen central topic', (
     const project = newProject('本周计划', id)
     assert.equal(project.title, '本周计划')
     assert.equal(project.root.content, project.title)
-    assert.equal(countNodes(project.root), id === 'blank' ? 1 : 13)
+    assert.equal(project.template, id === 'blank' ? undefined : id)
+    assert.equal(countNodes(project.root), { blank: 1, ideas: 9, plan: 10, notes: 9 }[id])
     assert.deepEqual(restoreMap(project, true), project)
     assert.notEqual(newProject(project.title, id).root.id, project.root.id)
   }
+})
+
+test('an idea keeps its details when shortlisted, even after renaming a section or deleting the destination', () => {
+  const map = newProject('路线', 'ideas', { question: '怎样减少绕路？', items: ['轻装出发', '从北门进'] })
+  assert.equal(map.root.content, '怎样减少绕路？')
+  assert.equal(map.title, '路线')
+  const pool = map.root.children.find(item => item.role === 'pool')
+  const list = map.root.children.find(item => item.role === 'shortlist')
+  const idea = pool.children[1]
+  const detail = makeNode('提前买票')
+  const expanded = insertNode(map.root, idea.id, detail, 'child')
+  const renamed = replaceNode(expanded, { ...list, content: '最终决定', collapsed: true })
+  const selected = placeIn(renamed, 'shortlist', idea.id)
+  assert.equal(findNode(selected.root, list.id).collapsed, false)
+  assert.equal(findNode(selected.root, list.id).children[0].children[0], detail)
+  assert.equal(pool.children.length, 2)
+  const back = placeIn(removeBranch(selected.root, pool.id), 'pool', idea.id)
+  assert.equal(back.root.children.find(item => item.role === 'pool').children[0].id, idea.id)
+  assert.equal(countNodes(back.root), countNodes(renamed) - 1)
+})
+
+test('project progress follows direct tasks, including drag, completion and reopening without counting metadata', () => {
+  const map = newProject('书展', 'plan', { goal: '邀请三家书店', items: ['准备邀请函'] })
+  assert.equal(map.root.children[0].children[0].content, '邀请三家书店')
+  const task = newTask('联系书店', '阿禾', '2027-04-05')
+  const todo = placeIn(map.root, 'todo', task)
+  const doing = moveBranch(todo.root, task.id, todo.root.children.find(item => item.role === 'doing').id)
+  assert.equal(planState(doing).tasks.get(task.id), 'doing')
+  const done = placeIn(doing, 'done', task.id)
+  const state = planState(done.root)
+  assert.equal(state.tasks.size, 2)
+  assert.equal(state.completed, 1)
+  assert.equal(state.percent, 50)
+  assert.deepEqual(findNode(done.root, task.id).children.map(n => n.content), ['负责人 · 阿禾', '截止 · 2027-04-05'])
+  assert.equal(planState(placeIn(done.root, 'todo', task.id).root).percent, 0)
+  assert.equal(planState(doing).completed, 0)
+  assert.equal(planState(makeNode('空')).percent, 0)
+})
+
+test('reading notes attach to their chapter, preserve references on import and do not share IDs on copy', async () => {
+  const map = newProject('游记', 'notes', { author: '林川', chapter: '山路' })
+  assert.equal(map.root.children[0].children[0].content, '作者 · 林川')
+  const second = addChapter(map.root, '海岸')
+  assert.deepEqual(second.root.children.map(item => item.content), ['阅读前', '山路', '海岸', '读后回顾'])
+  const entry = addReadingNote(second.root, second.id, '声音也是线索', '这里能听见潮声', '38')
+  const complete = { ...map, root: addReadingNote(entry.root, entry.id, '下次带一支录音笔').root }
+  const restored = restoreMap(JSON.parse(JSON.stringify(complete)), true)
+  assert.deepEqual(restored, { ...complete, root: normalizeTree(complete.root, true) })
+  assert.equal(findNode(restored.root, entry.id).role, 'quote')
+  const file = await portableJson(complete, [complete.root])
+  for (const copy of [duplicateMap(complete), await importProject(file)]) {
+    assert.equal(copy.template, 'notes')
+    const chapter = copy.root.children[2]
+    assert.equal(chapter.role, 'chapter')
+    assert.notEqual(chapter.id, second.id)
+    assert.equal(chapter.children[0].role, 'quote')
+    assert.match(chapter.children[0].content, /P\.38.*潮声/)
+    assert.deepEqual(chapter.children[0].children.map(item => item.role), ['reflection', 'reflection'])
+  }
+  assert.throws(() => addReadingNote(second.root, 'missing', '记录'), /未找到/)
+})
+
+test('plain documents never infer a workflow from labels or layout, and actions obey the node limit', () => {
+  const project = newProject('项目规划')
+  assert.equal(project.template, undefined)
+  const doc = restoreMap({ ...project, layout: 'tree', template: '__proto__', root: { ...project.root, role: 'bad' } })
+  assert.equal(doc.template, undefined)
+  assert.equal(doc.root.role, undefined)
+  const full = makeNode('满', Array.from({ length: 498 }, () => makeNode('想法')))
+  assert.throws(() => placeIn(full, 'pool', makeNode('新想法')), /500/)
+  assert.equal(countNodes(full), 499)
 })
 
 test('suggested project names are portable, bounded and unique regardless of case', () => {

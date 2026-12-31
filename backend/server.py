@@ -10,7 +10,7 @@ import requests
 from flask import Flask, jsonify, request
 from http_response import read_limited
 from local_models import LocalModelBusy, LocalModelError, LocalModelManager
-from prompt_design import MODES, build_messages
+from prompt_design import MODES, build_messages, local_branches
 from research import search_web
 from workspace_store import MAX_WORKSPACE_BYTES, WorkspaceConflict, read_media, read_workspace, upload_media, write_workspace
 
@@ -54,16 +54,11 @@ def completion_url(base_url):
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
-def parse_suggestions(content, valid_source_ids=()):
-    if not isinstance(content, str):
-        raise ValueError("模型没有返回可读取的文本。")
-    content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
-    content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.I).strip()
+def _json_suggestions(content):
     try:
-        data = json.loads(content)
+        return json.loads(content)
     except (json.JSONDecodeError, RecursionError) as exc:
-        # Smaller local models sometimes surround a valid JSON answer with a sentence.
-        data = None
+        # Some models surround a valid JSON answer with a sentence.
         decoder = json.JSONDecoder()
         for index, match in enumerate(re.finditer(r"[\[{]", content)):
             if index >= 32:
@@ -71,12 +66,21 @@ def parse_suggestions(content, valid_source_ids=()):
             try:
                 candidate, _end = decoder.raw_decode(content, match.start())
                 if isinstance(candidate, (list, dict)):
-                    data = candidate
-                    break
+                    return candidate
             except (json.JSONDecodeError, RecursionError):
                 continue
-        if data is None:
-            raise ValueError("模型返回的内容不是有效的 JSON，请重试或更换模型。") from exc
+        raise ValueError("模型返回的内容不是有效的 JSON，请重试或更换模型。") from exc
+
+
+def parse_suggestions(content, valid_source_ids=(), *, local=False):
+    if not isinstance(content, str):
+        raise ValueError("模型没有返回可读取的文本。")
+    content = re.sub(r"<think>.*?(?:</think>|$)", "", content, flags=re.S).strip()
+    content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.I).strip()
+    if local and not content.startswith(("[", "{")):
+        data = local_branches(content)
+    else:
+        data = _json_suggestions(content)
     if isinstance(data, dict):
         data = data.get("ideas", data.get("suggestions", data.get("children")))
     if not isinstance(data, list):
@@ -300,11 +304,11 @@ def brainstorm():
             return jsonify(error=str(exc)), 400
     prompt_sources = research_result["sources"][:3] if research_result else []
     valid_source_ids = {source["id"] for source in prompt_sources}
-    messages = build_messages(topic, mode, context, instruction, path, prompt_sources)
+    messages = build_messages(topic, mode, context, instruction, path, prompt_sources, local=provider == "local")
     if provider == "local":
         try:
             result = app.config["LOCAL_MODEL_MANAGER"].infer(config.get("localModel"), messages)
-            suggestions = parse_suggestions(result["content"], valid_source_ids)
+            suggestions = parse_suggestions(result["content"], valid_source_ids, local=True)
         except LocalModelBusy as exc:
             return jsonify(error=str(exc)), 409
         except (LocalModelError, ValueError) as exc:
